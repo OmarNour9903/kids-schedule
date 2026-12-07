@@ -33,7 +33,8 @@ export async function notify(session, { audience = "all", text, appointmentId = 
         familyId,
         actorId: user.uid,
         actorName: member.name,
-        text,
+        // الصلاحيات بتقبل لحد 600 حرف
+        text: text.length > 600 ? `${text.slice(0, 597)}...` : text,
         appointmentId,
         date,
         read: false,

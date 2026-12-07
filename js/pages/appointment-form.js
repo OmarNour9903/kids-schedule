@@ -10,7 +10,10 @@ import { escapeHtml, showAlert, hideAlert, setLoading, confirmDialog, choiceDial
 import { loadFamilyData, childNames } from "../data.js";
 import { openMapPicker } from "../map-picker.js";
 import { findConflicts, exceptionId, datesForWeekdays, planGroupChange, occurrencesInRange } from "../schedule.js";
-import { reviewItemHtml, addCancelToBatch, occKey, occLine, dayHeading } from "../review.js";
+import {
+  reviewItemHtml, draftAddHtml, addButtonHtml, occKey, dayHeading, createDraft, draftSize, syncDraft, toggleCancel,
+  openDayDialog, dayValuesOf, draftLines, draftConflicts, addDraftToBatch
+} from "../review.js";
 import { isOffline } from "../offline.js";
 import { todayKey, addDays, daysBetween, formatDayLong, formatTime, weekdayName, weekdayOf, timeToMinutes, WEEKDAYS } from "../dates.js";
 import { notify } from "../notify.js";
@@ -240,12 +243,13 @@ dropoffSelect.addEventListener("change", () => onPlaceChange(dropoffSelect, "dro
 returnSelect.addEventListener("change", () => onPlaceChange(returnSelect, "returnPlace"));
 
 // ---------- مواعيد تانية في نفس اليوم ----------
-// بتظهر وإنت بتضيف أو تعدّل، عشان تراجع باقي مواعيد اليوم. "إلغاء اليوم ده" بيتجمع ويتنفذ مع الحفظ
+// بتظهر وإنت بتضيف أو تعدّل، عشان تراجع باقي مواعيد اليوم: تعدّل أو تلغي أي موعد في اليوم ده بس،
+// أو تضيف موعد لأي ولد. كله بيتجمع في مسودة ويتنفذ مع حفظ الموعد في نفس الـ batch
 
 const othersCard = document.getElementById("others-card");
 const othersList = document.getElementById("others-list");
-// key => occurrence
-const toCancel = new Map();
+let draft = createDraft();
+let nextAddId = 1;
 const MAX_TRAVEL_REVIEW_DAYS = 14;
 
 function reviewDates() {
@@ -277,58 +281,106 @@ function otherOccurrences() {
 }
 
 function renderOthers() {
+  const dates = reviewDates();
   const occs = otherOccurrences();
-  // اللي اتشال من الأيام المختارة مايتلغيش
-  [...toCancel.keys()].forEach((key) => {
-    if (!occs.some((o) => occKey(o) === key && !o.cancelled)) toCancel.delete(key);
-  });
-  othersCard.classList.toggle("d-none", !occs.length);
-  if (!occs.length) return;
+  // اللي اتشال من الأيام المختارة مايتنفذش
+  syncDraft(draft, occs);
+  draft.adds = draft.adds.filter((a) => dates.includes(a.date));
+  othersCard.classList.toggle("d-none", !dates.length);
+  if (!dates.length) return;
 
-  const dates = [...new Set(occs.map((o) => o.date))];
-  othersList.innerHTML = dates.map((date) => `
-    <div>
-      ${dates.length > 1 || reviewDates().length > 1 ? `<div class="small fw-semibold text-muted mb-1">${dayHeading(date)}</div>` : ""}
-      <ul class="list-group leg-list">
-        ${occs.filter((o) => o.date === date).map((o) => reviewItemHtml(o, { children: data.children, familyId, toCancel: toCancel.has(occKey(o)) })).join("")}
-      </ul>
-    </div>`).join("");
+  othersList.innerHTML = dates.map((date) => {
+    const items = [
+      ...occs.filter((o) => o.date === date).map((o) => reviewItemHtml(o, { children: data.children, familyId, draft })),
+      ...draft.adds.filter((a) => a.date === date).map((a) => draftAddHtml(a, { children: data.children, familyId }))
+    ];
+    return `
+      <div>
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
+          <span class="small fw-semibold text-muted">${dayHeading(date)}</span>
+          ${addButtonHtml(date)}
+        </div>
+        ${items.length ? `<ul class="list-group leg-list">${items.join("")}</ul>` : '<div class="small text-muted">مفيش مواعيد تانية.</div>'}
+      </div>`;
+  }).join("");
 }
 
 form.addEventListener("change", (event) => {
   if (["date", "weekdays", "type", "travelReturnDate"].includes(event.target.name)) renderOthers();
 });
 
+async function editOther(key) {
+  const occ = otherOccurrences().find((o) => occKey(o) === key);
+  if (!occ) return;
+  const values = await openDayDialog({
+    title: "تعديل الموعد في اليوم ده",
+    subtitle: `${childNames(occ.data.childIds, data.children)}، ${formatDayLong(occ.date)}. التعديل على اليوم ده بس، وهيتحفظ مع الموعد اللي بتكتبه.`,
+    children: data.children,
+    places: data.places,
+    initial: draft.edits.get(key)?.values || dayValuesOf(occ)
+  });
+  if (!values) return;
+  draft.edits.set(key, { occ, values });
+  draft.cancels.delete(key);
+  renderOthers();
+}
+
+async function addOther(date, existing = null) {
+  const values = await openDayDialog({
+    title: existing ? "تعديل الموعد الجديد" : "موعد تاني في اليوم ده",
+    subtitle: `${formatDayLong(date)}. هيتضاف موعد ${APPOINTMENT_TYPES.extra} لليوم ده بس، مع حفظ الموعد اللي بتكتبه.`,
+    children: data.children,
+    places: data.places,
+    initial: existing?.values || {},
+    chooseChildren: true
+  });
+  if (!values) return;
+  if (existing) existing.values = values;
+  else draft.adds.push({ id: String(nextAddId++), date, values });
+  renderOthers();
+}
+
 othersList.addEventListener("click", async (event) => {
-  const cancelBtn = event.target.closest("[data-review-cancel]");
-  if (cancelBtn) {
-    const key = cancelBtn.dataset.reviewCancel;
-    if (toCancel.has(key)) toCancel.delete(key);
-    else {
-      const occ = otherOccurrences().find((o) => occKey(o) === key);
-      if (occ) toCancel.set(key, occ);
-    }
+  const target = event.target.closest("[data-review-cancel], [data-review-edit], [data-review-undo-edit], [data-review-add], [data-review-edit-add], [data-review-remove-add], [data-review-open]");
+  if (!target) return;
+  const ds = target.dataset;
+
+  if (ds.reviewCancel) {
+    const occ = otherOccurrences().find((o) => occKey(o) === ds.reviewCancel);
+    if (occ) toggleCancel(draft, occ);
     renderOthers();
-    return;
-  }
-  const openLink = event.target.closest("[data-review-open]");
-  if (openLink) {
+  } else if (ds.reviewEdit) {
+    await editOther(ds.reviewEdit);
+  } else if (ds.reviewUndoEdit) {
+    draft.edits.delete(ds.reviewUndoEdit);
+    renderOthers();
+  } else if (ds.reviewAdd) {
+    await addOther(ds.reviewAdd);
+  } else if (ds.reviewEditAdd) {
+    const add = draft.adds.find((a) => a.id === ds.reviewEditAdd);
+    if (add) await addOther(add.date, add);
+  } else if (ds.reviewRemoveAdd) {
+    draft.adds = draft.adds.filter((a) => a.id !== ds.reviewRemoveAdd);
+    renderOthers();
+  } else if ("reviewOpen" in ds) {
     event.preventDefault();
     const leave = await confirmDialog({
       title: "تفتح الموعد التاني؟",
-      message: "الموعد اللي بتكتبه دلوقتي مش هيتحفظ لو خرجت من الصفحة.",
+      message: "الموعد اللي بتكتبه دلوقتي والتغييرات اللي على باقي المواعيد مش هيتحفظوا لو خرجت من الصفحة.",
       confirmText: "افتحه",
       danger: true
     });
-    if (leave) location.href = openLink.href;
+    if (leave) location.href = target.href;
   }
 });
 
 renderOthers();
 
-function cancelSummary() {
-  if (!toCancel.size) return "";
-  return `\n\nوهيتلغي كمان (اليوم ده بس):\n${[...toCancel.values()].map((o) => `• ${occLine(o, data.children)}`).join("\n")}`;
+// الملخص بتاع التغييرات التانية، بيتحط في رسالة التأكيد
+function draftSummary() {
+  if (!draftSize(draft)) return "";
+  const conflicts = draftConflicts(draft, data, data.children, isSelf);
+  return `\n\nوكمان:\n${draftLines(draft, data.children)}${conflicts.length ? `\n\n⚠️ في نفس المعاد:\n${conflicts.join("\n")}` : ""}`;
 }
 
 // ---------- الحفظ ----------
@@ -416,7 +468,7 @@ function conflictLines(conflicts) {
 
 function ignoreFor(values) {
   // المواعيد اللي هتتلغي مع الحفظ مش بتتحسب تعارض
-  const cancelling = (occ) => toCancel.has(occKey(occ));
+  const cancelling = (occ) => draft.cancels.has(occKey(occ)) || draft.edits.has(occKey(occ));
   if (scope === "new") return cancelling;
   if (scope === "this") return (occ) => cancelling(occ) || (occ.appointment.id === editId && occ.date === values.date);
   if (scope === "group") return (occ) => cancelling(occ) || occ.appointment.groupId === original.groupId;
@@ -456,7 +508,7 @@ async function askToSave(values) {
   if (conflicts.length) {
     const choice = await choiceDialog({
       title: "فيه تعارض مع مواعيد تانية",
-      message: `${summary(values)}${cancelSummary()}\n\nالموعد ده بيتعارض مع:\n${conflictLines(conflicts)}${offlineNote}`,
+      message: `${summary(values)}${draftSummary()}\n\nالموعد ده بيتعارض مع:\n${conflictLines(conflicts)}${offlineNote}`,
       choices: [{ label: "احفظ برضو", value: "save", style: "btn-warning" }]
     });
     return choice === "save";
@@ -464,7 +516,7 @@ async function askToSave(values) {
 
   return confirmDialog({
     title: scope === "new" ? "تأكيد إضافة الموعد" : "تأكيد تعديل الموعد",
-    message: summary(values) + cancelSummary() + offlineNote,
+    message: summary(values) + draftSummary() + offlineNote,
     confirmText: scope === "new" ? "إضافة" : "حفظ التعديل"
   });
 }
@@ -488,7 +540,7 @@ function appointmentFields(values) {
 async function save(values) {
   const stamp = { updatedBy: user.uid, updatedAt: serverTimestamp() };
   const batch = writeBatch(db);
-  toCancel.forEach((occ) => addCancelToBatch(batch, familyId, occ, user));
+  addDraftToBatch(batch, familyId, draft, user);
 
   if (scope === "new") {
     // يوم واحد = موعد واحد، أكتر من يوم = موعد لكل يوم مربوطين بـ groupId
@@ -615,12 +667,9 @@ form.addEventListener("submit", async (event) => {
     const text = scope === "new"
       ? `ضاف ${label}: ${when}${values.repeatWeekly ? " ويتكرر كل أسبوع" : ""}`
       : `عدّل ${label} (${EDIT_SCOPES[scope]}): ${formatDayLong(result.date)} الساعة ${formatTime(values.startTime)}`;
-    const cancelled = [...toCancel.values()];
-    const cancelText = cancelled.length
-      ? `\nولغى كمان (اليوم ده بس):\n${cancelled.map((o) => `• ${occLine(o, data.children)}`).join("\n")}`
-      : "";
-    toCancel.clear();
-    await notify(session, { audience: "all", text: text + cancelText, appointmentId: result.id, date: result.date });
+    const draftText = draftSize(draft) ? `\nوكمان:\n${draftLines(draft, data.children)}` : "";
+    draft = createDraft();
+    await notify(session, { audience: "all", text: text + draftText, appointmentId: result.id, date: result.date });
     location.href = `appointment.html?id=${encodeURIComponent(result.id)}&date=${result.date}`;
   } catch (error) {
     setLoading(submitBtn, false);
