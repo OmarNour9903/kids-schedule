@@ -4,14 +4,14 @@
 import { requireSession } from "../session.js";
 import { renderNav } from "../nav.js";
 import { escapeHtml, showAlert, hideAlert, revealPage, pendingBadge } from "../ui.js";
-import { watchFamilyData, childNames, isLegPending, legStatusLabel } from "../data.js";
+import { watchFamilyData, childNames, isLegPending, legBadge } from "../data.js";
 import { offlineRangeNote } from "../offline.js";
 import { legsInRange, occurrencesInRange, legsOf } from "../schedule.js";
 import { renderDayRing, childColorIndexMap, childColorMap, childColorClass } from "../day-ring.js";
 import { todayKey, addDays, formatDayLong, formatTime, daysBetween } from "../dates.js";
 import { mapsLink } from "../map-picker.js";
 import { actionButtonsHtml, runDriverAction, isAssignedTo } from "../driver-actions.js";
-import { TRIP_STATUS, APPOINTMENT_TYPES, LEG_LABELS, errorMessage } from "../strings.js";
+import { APPOINTMENT_TYPES, LEG_LABELS, errorMessage } from "../strings.js";
 
 const session = await requireSession();
 const { user } = session;
@@ -43,7 +43,7 @@ const familySelect = document.getElementById("family-filter");
 // الفلتر بيتحفظ على الجهاز، ولينك فيه ?date= بيفتح اليوم ده على طول
 const FILTER_KEY = "driver-filters";
 const RANGES = ["upcoming", "day", "week", "past"];
-const STATUS_FILTERS = ["all", "pending", "confirmed", "declined"];
+const STATUS_FILTERS = ["all", "pending", "confirmed", "declined", "cancelled"];
 // المدة اللي بنعرضها في "الجاية" و"اللي فاتت"
 const RANGE_DAYS = 30;
 
@@ -100,21 +100,21 @@ function cardHtml(leg, conflict) {
   const data = states.get(leg.familyId);
   const d = occ.data;
   const travel = d.type === "travel";
-  const status = occ.cancelled
-    ? { label: "ملغي", badge: "text-bg-secondary" }
-    : { label: legStatusLabel(leg, data), badge: TRIP_STATUS[leg.status].badge };
+  const status = legBadge(leg, data);
   const legBadge = travel
     ? `<span class="badge text-bg-dark">${APPOINTMENT_TYPES.travel}</span>`
     : `<span class="badge ${leg.leg === "go" ? "text-bg-primary" : "text-bg-secondary"}">${LEG_LABELS[leg.leg]}</span>`;
   const travelLine = occ.travel
     ? `<div class="small">يوم ${occ.travel.day} من ${occ.travel.total}${d.travel?.stay ? ` · المبيت: ${escapeHtml(d.travel.stay)}` : ""}</div>`
     : "";
-  const reason = leg.status === "declined" && leg.declineReason
-    ? `<div class="small text-danger">سبب الاعتذار: ${escapeHtml(leg.declineReason)}</div>`
-    : "";
+  const reason = leg.cancelled && leg.cancelReason
+    ? `<div class="small text-muted">سبب الإلغاء: ${escapeHtml(leg.cancelReason)}</div>`
+    : leg.status === "declined" && leg.declineReason
+      ? `<div class="small text-danger">سبب الاعتذار: ${escapeHtml(leg.declineReason)}</div>`
+      : "";
 
   return `
-    <article class="card shadow-sm driver-card ${childColorClass(leg.familyId, d.childIds, childColorIndexMap(allColorFamilies()))}${occ.cancelled ? " cancelled" : ""}">
+    <article class="card shadow-sm driver-card ${childColorClass(leg.familyId, d.childIds, childColorIndexMap(allColorFamilies()))}${leg.cancelled ? " cancelled" : ""}">
       <div class="card-body d-grid gap-2">
         <div class="d-flex justify-content-between align-items-center gap-2">
           <span class="d-flex align-items-center gap-2">
@@ -155,7 +155,8 @@ function rangeBounds() {
 
 function matchesStatus(leg) {
   if (statusFilter === "all") return true;
-  if (leg.occ.cancelled) return false;
+  if (statusFilter === "cancelled") return leg.cancelled;
+  if (leg.cancelled) return false;
   if (statusFilter === "pending") return leg.status === "scheduled";
   if (statusFilter === "declined") return leg.status === "declined";
   return ["confirmed", "arrived", "picked", "done"].includes(leg.status);
@@ -224,17 +225,17 @@ function render() {
 
   // التعارض: أكتر من مشوار شغال في نفس اليوم ونفس المعاد، من أي أسرة
   const slots = new Map();
-  allLegs.filter((leg) => !leg.occ.cancelled && leg.status !== "declined").forEach((leg) => {
+  allLegs.filter((leg) => !leg.cancelled && leg.status !== "declined").forEach((leg) => {
     const key = `${leg.occ.date} ${leg.time}`;
     slots.set(key, (slots.get(key) || 0) + 1);
   });
-  const hasConflict = (leg) => !leg.occ.cancelled && leg.status !== "declined" && slots.get(`${leg.occ.date} ${leg.time}`) > 1;
+  const hasConflict = (leg) => !leg.cancelled && leg.status !== "declined" && slots.get(`${leg.occ.date} ${leg.time}`) > 1;
 
   let legs = allLegs
     .filter((leg) => familyFilter === "all" || leg.familyId === familyFilter)
     .filter(matchesStatus);
-  // "الجاية": اللي خلص أو اتلغى مش محتاجه
-  if (range === "upcoming") legs = legs.filter((leg) => !leg.occ.cancelled && leg.status !== "done");
+  // "الجاية": اللي خلص أو اتلغى مش محتاجه (إلا لو الفلتر "اتلغت")
+  if (range === "upcoming") legs = legs.filter((leg) => (statusFilter === "cancelled" || !leg.cancelled) && leg.status !== "done");
   // "اللي فاتت": الأحدث الأول
   if (range === "past") legs = legs.reverse();
   current = legs;

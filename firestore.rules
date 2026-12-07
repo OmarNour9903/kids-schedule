@@ -178,7 +178,8 @@ service cloud.firestore {
       // اللي بيحصل في يوم معين من الموعد: تعديل، إلغاء، تعيين سواق، وحالة المشاوير.
       // الـ ID = appointmentId_date. مشوار الذهاب: status / declineReason / driverId
       // ومشوار العودة: returnStatus / returnDeclineReason / returnDriverId
-      // أولياء الأمر يعدلوا أي حاجة، والسواق يعدّل حالة المشوار المعيّن ليه بس
+      // وإلغاء مشوار لوحده: goCancelled / cancelReason و returnCancelled / returnCancelReason
+      // أولياء الأمر يعدلوا أي حاجة، والسواق يعدّل حالة المشوار المعيّن ليه بس، ويقدر يلغيه بسبب
       match /occurrences/{occurrenceId} {
         function idMatches() {
           return occurrenceId == request.resource.data.appointmentId + '_' + request.resource.data.date;
@@ -186,16 +187,18 @@ service cloud.firestore {
         function validStatus() {
           let states = ['scheduled', 'confirmed', 'arrived', 'picked', 'done', 'declined'];
           return request.resource.data.get('status', 'scheduled') in states
-            && request.resource.data.get('returnStatus', 'scheduled') in states;
+            && request.resource.data.get('returnStatus', 'scheduled') in states
+            && request.resource.data.get('goCancelled', false) is bool
+            && request.resource.data.get('returnCancelled', false) is bool;
         }
         function commonKeys() {
           return ['appointmentId', 'date', 'statusLog', 'updatedBy', 'updatedAt'];
         }
         function goKeys() {
-          return commonKeys().concat(['status', 'declineReason']);
+          return commonKeys().concat(['status', 'declineReason', 'goCancelled', 'cancelReason']);
         }
         function returnKeys() {
-          return commonKeys().concat(['returnStatus', 'returnDeclineReason']);
+          return commonKeys().concat(['returnStatus', 'returnDeclineReason', 'returnCancelled', 'returnCancelReason']);
         }
         function changed() {
           return request.resource.data.diff(resource.data).affectedKeys();
@@ -205,9 +208,10 @@ service cloud.firestore {
         allow create: if idMatches() && (
           hasRole(fid, ['owner', 'parent'])
           || (hasRole(fid, ['driver'])
-            && request.resource.data.keys().hasOnly(goKeys().concat(['returnStatus', 'returnDeclineReason']))
+            && request.resource.data.keys().hasOnly(goKeys().concat(returnKeys()))
             && validStatus())
         );
+        // السواق: حالة مشوار واحد متعيّن ليه، أو إلغاء الذهاب والعودة مع بعض لو متعيّن للمشوارين
         allow update: if idMatches() && (
           hasRole(fid, ['owner', 'parent'])
           || (hasRole(fid, ['driver']) && validStatus() && (
@@ -215,8 +219,21 @@ service cloud.firestore {
               && resource.data.get('driverId', request.auth.uid) == request.auth.uid)
             || (changed().hasOnly(returnKeys())
               && resource.data.get('returnDriverId', request.auth.uid) == request.auth.uid)
+            || (changed().hasOnly(goKeys().concat(returnKeys()))
+              && resource.data.get('driverId', request.auth.uid) == request.auth.uid
+              && resource.data.get('returnDriverId', request.auth.uid) == request.auth.uid)
           ))
         );
+        allow delete: if false;
+      }
+
+      // مراجعة مواعيد الأسبوع: الـ ID = أول يوم في الأسبوع (السبت).
+      // كل الأعضاء يشوفوها، وأولياء الأمر بس يسجلوها باسمهم
+      match /reviews/{weekStart} {
+        allow read: if isActiveMember(fid) || isAdmin();
+        allow create, update: if hasRole(fid, ['owner', 'parent'])
+          && request.resource.data.reviewedBy == request.auth.uid
+          && request.resource.data.weekStart == weekStart;
         allow delete: if false;
       }
 

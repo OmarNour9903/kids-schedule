@@ -3,7 +3,7 @@
 // - المكتبات (Bootstrap، Firebase، الخطوط): من النسخة المحفوظة الأول لأن روابطها فيها رقم الإصدار.
 // - بيانات Firebase نفسها مش بتعدي من هنا: Firebase بيخزنها لوحده على الجهاز.
 // لو ضفت صفحة أو ملف جديد: ضيفه في LOCAL وغيّر رقم CACHE.
-const CACHE = "kids-schedule-v7";
+const CACHE = "kids-schedule-v8";
 
 const LOCAL = [
   "./",
@@ -17,6 +17,7 @@ const LOCAL = [
   "places.html",
   "members.html",
   "notifications.html",
+  "review.html",
   "admin.html",
   "admin-family.html",
   "offline.html",
@@ -40,6 +41,7 @@ const LOCAL = [
   "js/notify.js",
   "js/offline.js",
   "js/pwa.js",
+  "js/review.js",
   "js/schedule.js",
   "js/session.js",
   "js/strings.js",
@@ -56,6 +58,7 @@ const LOCAL = [
   "js/pages/members.js",
   "js/pages/notifications.js",
   "js/pages/places.js",
+  "js/pages/review.js",
   "js/pages/signup.js"
 ];
 

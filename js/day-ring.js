@@ -62,7 +62,9 @@ function occurrenceSpan(occ) {
     if (occ.travel.day > 1) start = RING_START;
     end = last && d.travel?.returnTime ? timeToMinutes(d.travel.returnTime) : RING_END;
   } else {
-    end = d.returnTime ? timeToMinutes(d.returnTime) : start + NO_RETURN_MINUTES;
+    // لو الذهاب بس اتلغى، الولد بيفضل مشغول لحد العودة. لو العودة اتلغت، كأن الموعد مالوش عودة
+    const hasReturn = d.returnTime && !occ.exception?.returnCancelled;
+    end = hasReturn ? timeToMinutes(d.returnTime) : start + NO_RETURN_MINUTES;
     if (end <= start) end = start + NO_RETURN_MINUTES;
   }
   start = Math.max(start, RING_START);
@@ -91,7 +93,7 @@ export function ringItems(occurrences, { familyId, familyName = "", children }) 
         type: d.type,
         place: d.dropoff?.name || "",
         startTime: d.startTime,
-        returnTime: d.type === "travel" ? d.travel?.returnTime || "" : d.returnTime || ""
+        returnTime: d.type === "travel" ? d.travel?.returnTime || "" : (occ.exception?.returnCancelled ? "" : d.returnTime || "")
       };
     })
     .filter(Boolean);

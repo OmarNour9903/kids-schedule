@@ -48,6 +48,8 @@ export function statusText(status, { by = "", kids = "" } = {}) {
   if (status === "arrived" && by) return `${by} وصل`;
   if (status === "declined" && by) return `اعتذر ${by}`;
   if (status === "picked" && kids) return `تم استلام ${kids}`;
+  if (status === "cancelled") return by ? `لغاه ${by}` : "ملغي";
+  if (status === "restored") return by ? `رجّعه ${by}` : "رجع تاني";
   return TRIP_STATUS[status]?.label || status;
 }
 

@@ -1,14 +1,15 @@
 // التقويم الشهري: كل يوم عليه عدد مواعيده، ولما تدوس على يوم تظهر مواعيده
-import { db, collection, onSnapshot } from "../firebase.js";
+import { db, collection, doc, onSnapshot } from "../firebase.js";
 import { requireSession } from "../session.js";
 import { renderNav } from "../nav.js";
 import { escapeHtml, showAlert, revealPage, pendingBadge } from "../ui.js";
-import { watchFamilyData, childNames, isLegPending, legStatusLabel } from "../data.js";
+import { watchFamilyData, childNames, isLegPending, legBadge } from "../data.js";
 import { offlineRangeNote } from "../offline.js";
+import { weekStartOf } from "../review.js";
 import { legsInRange, exceptionId, occurrencesInRange } from "../schedule.js";
 import { renderDayRing, childColorIndexMap, childColorClass } from "../day-ring.js";
 import { toKey, todayKey, formatDayLong, formatTime, monthTitle } from "../dates.js";
-import { APPOINTMENT_TYPES, TRIP_STATUS, LEG_LABELS, MANAGER_ROLES, errorMessage } from "../strings.js";
+import { APPOINTMENT_TYPES, LEG_LABELS, MANAGER_ROLES, errorMessage } from "../strings.js";
 
 const session = await requireSession();
 const { familyId, member } = session;
@@ -56,7 +57,7 @@ function renderCalendar() {
 
   const counts = new Map();
   legsInRange(data.appointments, data.exceptions, from, to)
-    .filter((leg) => !leg.occ.cancelled)
+    .filter((leg) => !leg.cancelled)
     .forEach((leg) => counts.set(leg.occ.date, (counts.get(leg.occ.date) || 0) + 1));
 
   const leading = WEEK_ORDER.indexOf(first.getDay());
@@ -89,20 +90,21 @@ function legItem(leg) {
   const typeBadge = d.type === "extra" ? `<span class="badge text-bg-warning">${APPOINTMENT_TYPES.extra}</span>` : "";
   const repeatIcon = occ.appointment.repeatWeekly ? '<i class="bi bi-arrow-repeat text-muted" title="متكرر كل أسبوع"></i>' : "";
   const editedBadge = occ.exception && occ.exception.overrides ? '<span class="badge text-bg-info">متعدّل اليوم ده</span>' : "";
-  const cancelledBadge = occ.cancelled ? '<span class="badge text-bg-secondary">ملغي</span>' : "";
   const pending = isLegPending(leg, data) ? pendingBadge() : "";
-  const statusBadge = !occ.cancelled && leg.status !== "scheduled"
-    ? `<span class="badge ${TRIP_STATUS[leg.status].badge}">${escapeHtml(legStatusLabel(leg, data))}</span>`
+  // الملغي (لليوم كله أو المشوار لوحده) بيبان دايماً، وباقي الحالات لو مش "مجدول"
+  const badge = legBadge(leg, data);
+  const statusBadge = leg.cancelled || leg.status !== "scheduled"
+    ? `<span class="badge ${badge.badge}">${escapeHtml(badge.label)}</span>`
     : "";
 
   const stripe = childColorClass(familyId, d.childIds, childColorIndexMap([{ familyId, children: data.children }]));
 
   return `
     <li class="list-group-item p-0">
-      <a class="appointment-item ${stripe}${occ.cancelled ? " cancelled" : ""}" href="appointment.html?id=${encodeURIComponent(occ.appointment.id)}&date=${occ.date}">
+      <a class="appointment-item ${stripe}${leg.cancelled ? " cancelled" : ""}" href="appointment.html?id=${encodeURIComponent(occ.appointment.id)}&date=${occ.date}">
         <div class="d-flex justify-content-between align-items-center gap-2">
           <span class="d-flex align-items-center gap-2"><bdi class="leg-time">${formatTime(leg.time)}</bdi>${legBadge}</span>
-          <span class="d-flex flex-wrap justify-content-end gap-1 align-items-center">${repeatIcon}${typeBadge}${statusBadge}${editedBadge}${cancelledBadge}${pending}</span>
+          <span class="d-flex flex-wrap justify-content-end gap-1 align-items-center">${repeatIcon}${typeBadge}${statusBadge}${editedBadge}${pending}</span>
         </div>
         <div class="leg-kids">${escapeHtml(childNames(d.childIds, data.children))}</div>
         <div class="small text-muted">
@@ -211,6 +213,44 @@ onSnapshot(collection(db, "families", familyId, "comments"), (snapshot) => {
   commentsByOccurrence = map;
   if (data) renderDay();
 }, () => {});
+
+// كارت مراجعة الأسبوع (لأولياء الأمر): بيظهر لحد ما حد يراجع الأسبوع ده.
+// لو المراجعة اتسجلت على الموبايل بس (السيرفر رفض)، الكارت بيختفي على الموبايل ده
+function renderReviewCard(review) {
+  const cardEl = document.getElementById("review-card");
+  const weekStart = weekStartOf(todayKey());
+  let local = false;
+  try {
+    local = localStorage.getItem(`review-${familyId}-${weekStart}`) === "1";
+  } catch (error) {
+    local = false;
+  }
+  if (review || local) {
+    cardEl.innerHTML = `
+      <p class="small text-muted mb-3">
+        <i class="bi bi-clipboard-check"></i> مواعيد الأسبوع اتراجعت${review?.reviewedByName ? `، راجعها ${escapeHtml(review.reviewedByName)}` : ""}.
+        <a href="review.html">راجع تاني</a>
+      </p>`;
+  } else {
+    cardEl.innerHTML = `
+      <section class="card shadow-sm mb-4 review-card">
+        <div class="card-body d-flex flex-wrap align-items-center justify-content-between gap-2">
+          <div>
+            <h2 class="h6 fw-semibold mb-1"><i class="bi bi-clipboard-check"></i> راجع مواعيد الأسبوع</h2>
+            <p class="small text-muted mb-0">اتأكد إن مواعيد الـ 7 أيام الجاية لسه صح، والغي اللي مش هيحصل.</p>
+          </div>
+          <a class="btn btn-primary btn-sm" href="review.html">ابدأ المراجعة</a>
+        </div>
+      </section>`;
+  }
+  cardEl.classList.remove("d-none");
+}
+
+if (canManage) {
+  onSnapshot(doc(db, "families", familyId, "reviews", weekStartOf(todayKey())),
+    (snapshot) => renderReviewCard(snapshot.exists() ? snapshot.data() : null),
+    () => renderReviewCard(null));
+}
 
 watchFamilyData(familyId, (state) => {
   const first = !data;

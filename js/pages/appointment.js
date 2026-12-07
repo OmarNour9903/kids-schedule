@@ -6,14 +6,14 @@ import {
 import { requireSession } from "../session.js";
 import { renderNav } from "../nav.js";
 import { escapeHtml, showAlert, hideAlert, confirmDialog, choiceDialog, revealPage, pendingBadge } from "../ui.js";
-import { watchFamilyData, childNames, isLegPending, legStatusLabel } from "../data.js";
+import { watchFamilyData, childNames, isLegPending, legBadge } from "../data.js";
 import { isPendingDoc } from "../offline.js";
 import { occurrencesInRange, exceptionId, planGroupChange, legsOf } from "../schedule.js";
 import { addDays, daysBetween, formatDayLong, formatTime, weekdayName } from "../dates.js";
 import { mapsLink } from "../map-picker.js";
 import { actionButtonsHtml, runDriverAction, isAssignedTo } from "../driver-actions.js";
 import { notify } from "../notify.js";
-import { APPOINTMENT_TYPES, EDIT_SCOPES, MANAGER_ROLES, TRIP_STATUS, LEG_LABELS, errorMessage, statusText } from "../strings.js";
+import { APPOINTMENT_TYPES, EDIT_SCOPES, MANAGER_ROLES, LEG_LABELS, errorMessage, statusText } from "../strings.js";
 
 const session = await requireSession();
 renderNav(session);
@@ -114,20 +114,22 @@ function renderDetails(appointment, occ) {
 
 // حالة كل مشوار (ذهاب وعودة) لوحده: الحالة، سبب الاعتذار، أزرار السواق، وتعيين سواق
 function legStatusHtml(leg) {
-  const status = TRIP_STATUS[leg.status];
-  const declined = leg.status === "declined";
+  const status = legBadge(leg, familyState);
+  const declined = !leg.cancelled && leg.status === "declined";
   const title = leg.occ.data.type === "travel" ? APPOINTMENT_TYPES.travel : LEG_LABELS[leg.leg];
-  const canAssign = canManage && (declined || leg.driverId);
+  const canAssign = canManage && !leg.cancelled && (declined || leg.driverId);
   return `
     <div class="leg-status">
       <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
         <span class="fw-semibold">${title} <bdi>${formatTime(leg.time)}</bdi></span>
-        <span class="d-flex flex-wrap gap-1">${isLegPending(leg, familyState) ? pendingBadge() : ""}<span class="badge ${status.badge}">${escapeHtml(legStatusLabel(leg, familyState))}</span></span>
+        <span class="d-flex flex-wrap gap-1">${isLegPending(leg, familyState) ? pendingBadge() : ""}<span class="badge ${status.badge}">${escapeHtml(status.label)}</span></span>
       </div>
       <div class="small text-muted mb-2">${escapeHtml(leg.from?.name || "")} ← ${escapeHtml(leg.to?.name || "")}${leg.driverId ? ` · السواق: ${escapeHtml(driverName(leg.driverId))}` : ""}</div>
+      ${leg.cancelled ? `<div class="alert alert-secondary py-2 mb-2"><strong>المشوار ده اتلغى.</strong>${leg.cancelReason ? ` السبب: ${escapeHtml(leg.cancelReason)}` : ""}</div>` : ""}
       ${declined ? `<div class="alert alert-danger py-2 mb-2"><strong>السواق اعتذر.</strong> السبب: ${escapeHtml(leg.declineReason || "-")}${canManage ? "<br>تقدر تعدّل الموعد، أو تلغيه، أو تعيّن سواق تاني للمشوار ده." : ""}</div>` : ""}
       <div class="d-flex flex-wrap gap-2">
         ${isDriver && isAssignedTo(leg, user.uid) ? actionButtonsHtml(leg, whoText()) : ""}
+        ${canManage && leg.cancelled ? `<button type="button" class="btn btn-sm btn-outline-success" data-restore-leg="${leg.leg}"><i class="bi bi-arrow-counterclockwise"></i> رجّع المشوار</button>` : ""}
         ${canAssign ? `<button type="button" class="btn btn-sm btn-outline-primary" data-assign-leg="${leg.leg}"><i class="bi bi-person-gear"></i> تعيين سواق للمشوار ده</button>` : ""}
       </div>
     </div>`;
@@ -137,8 +139,10 @@ let driverNames = new Map();
 const driverName = (uid) => driverNames.get(uid) || "سواق";
 
 function renderStatus(occ) {
-  statusCard.classList.toggle("d-none", occ.cancelled);
-  if (occ.cancelled) return;
+  // إلغاء ولي الأمر لليوم كله بيخفي المشاوير. لو السواق لغى المشاوير لوحدها، بتفضل ظاهرة بسببها
+  const wholeDay = Boolean(occ.exception?.cancelled);
+  statusCard.classList.toggle("d-none", wholeDay);
+  if (wholeDay) return;
   currentLegs = legsOf(occ);
   legsStatus.innerHTML = currentLegs.map(legStatusHtml).join("");
 
@@ -146,7 +150,7 @@ function renderStatus(occ) {
   document.getElementById("status-log").innerHTML = log.map((entry) => `
     <li>
       ${entry.leg && currentLegs.length > 1 ? `<span class="badge text-bg-light">${LEG_LABELS[entry.leg]}</span>` : ""}
-      ${["confirmed", "arrived", "declined"].includes(entry.status) && entry.byName
+      ${["confirmed", "arrived", "declined", "cancelled", "restored"].includes(entry.status) && entry.byName
         ? `<span class="fw-semibold">${escapeHtml(statusText(entry.status, { by: entry.byName }))}</span>`
         : `<span class="fw-semibold">${escapeHtml(statusText(entry.status, { kids: entry.status === "picked" ? whoText() : "" }))}</span>
       · ${escapeHtml(entry.byName || "")}`} · ${formatStamp(entry.at)}
@@ -282,7 +286,10 @@ restoreBtn.addEventListener("click", async () => {
   });
   if (!confirmed) return;
   try {
-    await updateDoc(exceptionRef, { cancelled: false, updatedBy: user.uid, updatedAt: serverTimestamp() });
+    // بيرجّع اليوم كله، ومعاه أي مشوار السواق لغاه لوحده
+    await updateDoc(exceptionRef, {
+      cancelled: false, goCancelled: false, returnCancelled: false, updatedBy: user.uid, updatedAt: serverTimestamp()
+    });
     await notify(session, { text: `رجّع موعد ${whoText()}، ${whenText()}`, appointmentId: id, date });
   } catch (error) {
     showAlert(alertBox, errorMessage(error));
@@ -296,11 +303,48 @@ const LEG_FIELDS = {
   return: { driver: "returnDriverId", status: "returnStatus", reason: "returnDeclineReason" }
 };
 
+const CANCEL_FIELD = { go: "goCancelled", return: "returnCancelled" };
+
+// ولي الأمر يرجّع مشوار السواق لغاه لوحده
+async function restoreLeg(legKey) {
+  const leg = currentLegs.find((l) => l.leg === legKey);
+  const legText = `${LEG_LABELS[legKey]} ${whoText()}، ${formatDayLong(date)} الساعة ${formatTime(leg.time)}`;
+  const confirmed = await confirmDialog({
+    title: "رجوع المشوار",
+    message: `ترجّع مشوار ${legText}؟ السواق هيوصله إشعار ولازم يأكده من جديد.`,
+    confirmText: "رجّعه"
+  });
+  if (!confirmed) return;
+  const f = LEG_FIELDS[legKey];
+  await setDoc(exceptionRef, {
+    appointmentId: id,
+    date,
+    [CANCEL_FIELD[legKey]]: false,
+    [f.status]: "scheduled",
+    statusLog: arrayUnion({ leg: legKey, status: "restored", at: new Date().toISOString(), by: user.uid, byName: member.name, reason: null }),
+    updatedBy: user.uid,
+    updatedAt: serverTimestamp()
+  }, { merge: true });
+  await notify(session, { text: `${member.name} رجّع مشوار ${legText}`, appointmentId: id, date });
+}
+
 legsStatus.addEventListener("click", async (event) => {
   const actionBtn = event.target.closest("[data-driver-action]");
   const assignBtn = event.target.closest("[data-assign-leg]");
-  if (!current || (!actionBtn && !assignBtn)) return;
+  const restoreLegBtn = event.target.closest("[data-restore-leg]");
+  if (!current || (!actionBtn && !assignBtn && !restoreLegBtn)) return;
   hideAlert(alertBox);
+
+  if (restoreLegBtn) {
+    restoreLegBtn.disabled = true;
+    try {
+      await restoreLeg(restoreLegBtn.dataset.restoreLeg);
+    } catch (error) {
+      showAlert(alertBox, errorMessage(error));
+    }
+    restoreLegBtn.disabled = false;
+    return;
+  }
 
   if (actionBtn) {
     const leg = currentLegs.find((l) => l.leg === actionBtn.dataset.leg);

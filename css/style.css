@@ -899,3 +899,8 @@ h2.h5 {
 .more-list .bi {
   margin-inline-end: 0.4rem;
 }
+
+/* كارت مراجعة الأسبوع في الرئيسية */
+.review-card {
+  border-inline-start: 5px solid var(--bs-primary);
+}

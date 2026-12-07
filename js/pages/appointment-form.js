@@ -2,14 +2,15 @@
 // this = اليوم ده بس، future = من اليوم ده ولكل اللي جاي، all = الموعد كله (للموعد اللي مش متكرر)،
 // group = كل مواعيد المجموعة (اللي اتعملت مع بعض لأكتر من يوم) من اليوم ده
 import {
-  db, doc, collection, addDoc, updateDoc, setDoc, writeBatch, serverTimestamp
+  db, doc, collection, addDoc, writeBatch, serverTimestamp
 } from "../firebase.js";
 import { requireSession } from "../session.js";
 import { renderNav } from "../nav.js";
 import { escapeHtml, showAlert, hideAlert, setLoading, confirmDialog, choiceDialog, revealPage } from "../ui.js";
 import { loadFamilyData, childNames } from "../data.js";
 import { openMapPicker } from "../map-picker.js";
-import { findConflicts, exceptionId, datesForWeekdays, planGroupChange } from "../schedule.js";
+import { findConflicts, exceptionId, datesForWeekdays, planGroupChange, occurrencesInRange } from "../schedule.js";
+import { reviewItemHtml, addCancelToBatch, occKey, occLine, dayHeading } from "../review.js";
 import { isOffline } from "../offline.js";
 import { todayKey, addDays, daysBetween, formatDayLong, formatTime, weekdayName, weekdayOf, timeToMinutes, WEEKDAYS } from "../dates.js";
 import { notify } from "../notify.js";
@@ -238,6 +239,98 @@ pickupSelect.addEventListener("change", () => onPlaceChange(pickupSelect, "picku
 dropoffSelect.addEventListener("change", () => onPlaceChange(dropoffSelect, "dropoff"));
 returnSelect.addEventListener("change", () => onPlaceChange(returnSelect, "returnPlace"));
 
+// ---------- مواعيد تانية في نفس اليوم ----------
+// بتظهر وإنت بتضيف أو تعدّل، عشان تراجع باقي مواعيد اليوم. "إلغاء اليوم ده" بيتجمع ويتنفذ مع الحفظ
+
+const othersCard = document.getElementById("others-card");
+const othersList = document.getElementById("others-list");
+// key => occurrence
+const toCancel = new Map();
+const MAX_TRAVEL_REVIEW_DAYS = 14;
+
+function reviewDates() {
+  const start = lockDate ? occurrenceDate : form.date.value;
+  if (!start) return [];
+  if (selectedType() === "travel") {
+    const end = form.travelReturnDate.value && form.travelReturnDate.value >= start ? form.travelReturnDate.value : start;
+    const last = daysBetween(start, end) < MAX_TRAVEL_REVIEW_DAYS ? end : addDays(start, MAX_TRAVEL_REVIEW_DAYS - 1);
+    const dates = [];
+    for (let d = start; d <= last; d = addDays(d, 1)) dates.push(d);
+    return dates;
+  }
+  if (scope === "new") return datesForWeekdays(start, selectedWeekdays());
+  return [start];
+}
+
+// الموعد اللي بيتعدل نفسه (أو مجموعته) مايظهرش
+function isSelf(occ) {
+  if (!editId) return false;
+  if (scope === "group") return occ.appointment.groupId === original.groupId;
+  return occ.appointment.id === editId;
+}
+
+function otherOccurrences() {
+  const dates = reviewDates();
+  if (!dates.length) return [];
+  return occurrencesInRange(data.appointments, data.exceptions, dates[0], dates[dates.length - 1])
+    .filter((occ) => dates.includes(occ.date) && !isSelf(occ));
+}
+
+function renderOthers() {
+  const occs = otherOccurrences();
+  // اللي اتشال من الأيام المختارة مايتلغيش
+  [...toCancel.keys()].forEach((key) => {
+    if (!occs.some((o) => occKey(o) === key && !o.cancelled)) toCancel.delete(key);
+  });
+  othersCard.classList.toggle("d-none", !occs.length);
+  if (!occs.length) return;
+
+  const dates = [...new Set(occs.map((o) => o.date))];
+  othersList.innerHTML = dates.map((date) => `
+    <div>
+      ${dates.length > 1 || reviewDates().length > 1 ? `<div class="small fw-semibold text-muted mb-1">${dayHeading(date)}</div>` : ""}
+      <ul class="list-group leg-list">
+        ${occs.filter((o) => o.date === date).map((o) => reviewItemHtml(o, { children: data.children, familyId, toCancel: toCancel.has(occKey(o)) })).join("")}
+      </ul>
+    </div>`).join("");
+}
+
+form.addEventListener("change", (event) => {
+  if (["date", "weekdays", "type", "travelReturnDate"].includes(event.target.name)) renderOthers();
+});
+
+othersList.addEventListener("click", async (event) => {
+  const cancelBtn = event.target.closest("[data-review-cancel]");
+  if (cancelBtn) {
+    const key = cancelBtn.dataset.reviewCancel;
+    if (toCancel.has(key)) toCancel.delete(key);
+    else {
+      const occ = otherOccurrences().find((o) => occKey(o) === key);
+      if (occ) toCancel.set(key, occ);
+    }
+    renderOthers();
+    return;
+  }
+  const openLink = event.target.closest("[data-review-open]");
+  if (openLink) {
+    event.preventDefault();
+    const leave = await confirmDialog({
+      title: "تفتح الموعد التاني؟",
+      message: "الموعد اللي بتكتبه دلوقتي مش هيتحفظ لو خرجت من الصفحة.",
+      confirmText: "افتحه",
+      danger: true
+    });
+    if (leave) location.href = openLink.href;
+  }
+});
+
+renderOthers();
+
+function cancelSummary() {
+  if (!toCancel.size) return "";
+  return `\n\nوهيتلغي كمان (اليوم ده بس):\n${[...toCancel.values()].map((o) => `• ${occLine(o, data.children)}`).join("\n")}`;
+}
+
 // ---------- الحفظ ----------
 
 function readForm() {
@@ -322,10 +415,12 @@ function conflictLines(conflicts) {
 }
 
 function ignoreFor(values) {
-  if (scope === "new") return () => false;
-  if (scope === "this") return (occ) => occ.appointment.id === editId && occ.date === values.date;
-  if (scope === "group") return (occ) => occ.appointment.groupId === original.groupId;
-  return (occ) => occ.appointment.id === editId;
+  // المواعيد اللي هتتلغي مع الحفظ مش بتتحسب تعارض
+  const cancelling = (occ) => toCancel.has(occKey(occ));
+  if (scope === "new") return cancelling;
+  if (scope === "this") return (occ) => cancelling(occ) || (occ.appointment.id === editId && occ.date === values.date);
+  if (scope === "group") return (occ) => cancelling(occ) || occ.appointment.groupId === original.groupId;
+  return (occ) => cancelling(occ) || occ.appointment.id === editId;
 }
 
 // المواعيد اللي هتتحفظ فعلاً، عشان نفحص التعارض لكل واحد فيها
@@ -361,7 +456,7 @@ async function askToSave(values) {
   if (conflicts.length) {
     const choice = await choiceDialog({
       title: "فيه تعارض مع مواعيد تانية",
-      message: `${summary(values)}\n\nالموعد ده بيتعارض مع:\n${conflictLines(conflicts)}${offlineNote}`,
+      message: `${summary(values)}${cancelSummary()}\n\nالموعد ده بيتعارض مع:\n${conflictLines(conflicts)}${offlineNote}`,
       choices: [{ label: "احفظ برضو", value: "save", style: "btn-warning" }]
     });
     return choice === "save";
@@ -369,7 +464,7 @@ async function askToSave(values) {
 
   return confirmDialog({
     title: scope === "new" ? "تأكيد إضافة الموعد" : "تأكيد تعديل الموعد",
-    message: summary(values) + offlineNote,
+    message: summary(values) + cancelSummary() + offlineNote,
     confirmText: scope === "new" ? "إضافة" : "حفظ التعديل"
   });
 }
@@ -388,12 +483,15 @@ function appointmentFields(values) {
   };
 }
 
+// كل الحفظ بيتم في batch واحد، ومعاه إلغاء المواعيد التانية اللي اتعلّمت،
+// عشان يا كله يتحفظ يا مفيش حاجة
 async function save(values) {
   const stamp = { updatedBy: user.uid, updatedAt: serverTimestamp() };
+  const batch = writeBatch(db);
+  toCancel.forEach((occ) => addCancelToBatch(batch, familyId, occ, user));
 
   if (scope === "new") {
     // يوم واحد = موعد واحد، أكتر من يوم = موعد لكل يوم مربوطين بـ groupId
-    const batch = writeBatch(db);
     const refs = values.dates.map(() => doc(appointmentsRef));
     const groupId = refs.length > 1 ? refs[0].id : null;
     refs.forEach((ref, i) => {
@@ -414,7 +512,6 @@ async function save(values) {
   }
 
   if (scope === "group") {
-    const batch = writeBatch(db);
     let opened = { id: editId, date: occurrenceDate };
     planGroupChange(groupMembers, occurrenceDate).forEach((p) => {
       const ref = doc(appointmentsRef, p.appointment.id);
@@ -445,12 +542,13 @@ async function save(values) {
   }
 
   if (scope === "all") {
-    await updateDoc(doc(appointmentsRef, editId), {
+    batch.update(doc(appointmentsRef, editId), {
       ...appointmentFields(values),
       date: values.date,
       repeatWeekly: values.repeatWeekly,
       ...stamp
     });
+    await batch.commit();
     return { id: editId, date: values.date };
   }
 
@@ -462,7 +560,7 @@ async function save(values) {
       ...(["confirmed", "declined"].includes(exception?.status) ? { status: "scheduled", declineReason: null } : {}),
       ...(["confirmed", "declined"].includes(exception?.returnStatus) ? { returnStatus: "scheduled", returnDeclineReason: null } : {})
     };
-    await setDoc(doc(db, "families", familyId, "occurrences", exceptionId(editId, occurrenceDate)), {
+    batch.set(doc(db, "families", familyId, "occurrences", exceptionId(editId, occurrenceDate)), {
       appointmentId: editId,
       date: occurrenceDate,
       overrides,
@@ -470,17 +568,18 @@ async function save(values) {
       ...resetStatus,
       ...stamp
     }, { merge: true });
+    await batch.commit();
     return { id: editId, date: occurrenceDate };
   }
 
   // future: لو ده أول يوم في الموعد يبقى بنعدل الموعد كله،
   // غير كده بنقفل الموعد القديم قبل اليوم ده ونبدأ موعد جديد منه
   if (occurrenceDate === original.date) {
-    await updateDoc(doc(appointmentsRef, editId), { ...appointmentFields(values), ...stamp });
+    batch.update(doc(appointmentsRef, editId), { ...appointmentFields(values), ...stamp });
+    await batch.commit();
     return { id: editId, date: occurrenceDate };
   }
 
-  const batch = writeBatch(db);
   const newRef = doc(appointmentsRef);
   batch.update(doc(appointmentsRef, editId), { repeatUntil: addDays(occurrenceDate, -1), ...stamp });
   batch.set(newRef, {
@@ -516,7 +615,12 @@ form.addEventListener("submit", async (event) => {
     const text = scope === "new"
       ? `ضاف ${label}: ${when}${values.repeatWeekly ? " ويتكرر كل أسبوع" : ""}`
       : `عدّل ${label} (${EDIT_SCOPES[scope]}): ${formatDayLong(result.date)} الساعة ${formatTime(values.startTime)}`;
-    await notify(session, { audience: "all", text, appointmentId: result.id, date: result.date });
+    const cancelled = [...toCancel.values()];
+    const cancelText = cancelled.length
+      ? `\nولغى كمان (اليوم ده بس):\n${cancelled.map((o) => `• ${occLine(o, data.children)}`).join("\n")}`
+      : "";
+    toCancel.clear();
+    await notify(session, { audience: "all", text: text + cancelText, appointmentId: result.id, date: result.date });
     location.href = `appointment.html?id=${encodeURIComponent(result.id)}&date=${result.date}`;
   } catch (error) {
     setLoading(submitBtn, false);

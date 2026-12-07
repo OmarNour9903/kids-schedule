@@ -131,6 +131,13 @@
           <textarea class="form-control" id="notes" name="notes" rows="2" maxlength="300"></textarea>
         </div>
 
+        <!-- مراجعة: مواعيد تانية في نفس اليوم، تقدر تلغي اليوم ده منها مع الحفظ -->
+        <section class="d-none" id="others-card" aria-labelledby="others-title">
+          <h2 class="h6 fw-semibold mb-1" id="others-title">مواعيد تانية في نفس اليوم</h2>
+          <p class="small text-muted mb-2">راجعها. اللي مش هيحصل دوس عليه "إلغاء اليوم ده"، وهيتلغي مع حفظ الموعد ده.</p>
+          <div class="d-grid gap-3" id="others-list"></div>
+        </section>
+
         <button type="submit" class="btn btn-primary btn-lg" id="form-submit">حفظ الموعد</button>
       </div>
     </form>

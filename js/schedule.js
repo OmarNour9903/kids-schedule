@@ -48,14 +48,18 @@ export function occurrencesInRange(appointments, exceptions, from, to) {
       const travel = isTravel(appointment)
         ? { day: daysBetween(appointment.date, date) + 1, total: daysBetween(appointment.date, appointment.travel.returnDate) + 1 }
         : null;
+      const data = { ...appointment, ...overrides, date };
+      // الموعد بيبقى ملغي لو ولي الأمر لغى اليوم كله، أو لو كل مشاويره اتلغت لوحدها
+      const hasReturn = data.type !== "travel" && Boolean(data.returnTime);
+      const legsCancelled = Boolean(exception?.goCancelled) && (!hasReturn || Boolean(exception?.returnCancelled));
       list.push({
         appointment,
         date,
         exception,
         travel,
         status: (exception && exception.status) || "scheduled",
-        cancelled: Boolean(exception && exception.cancelled),
-        data: { ...appointment, ...overrides, date }
+        cancelled: Boolean(exception && exception.cancelled) || legsCancelled,
+        data
       });
     });
   });
@@ -79,7 +83,7 @@ export function overlaps(a, b) {
 }
 
 // مشاوير اليوم لموعد معين: الذهاب، والعودة لو ليها معاد.
-// كل مشوار ليه حالته وسببه والسواق المعيّن ليه
+// كل مشوار ليه حالته وسببه والسواق المعيّن ليه، وممكن يتلغي لوحده (goCancelled / returnCancelled)
 export function legsOf(occ) {
   const d = occ.data;
   const ex = occ.exception || {};
@@ -91,7 +95,9 @@ export function legsOf(occ) {
     to: d.dropoff,
     status: ex.status || "scheduled",
     declineReason: ex.declineReason || null,
-    driverId: ex.driverId || null
+    driverId: ex.driverId || null,
+    cancelled: occ.cancelled || Boolean(ex.goCancelled),
+    cancelReason: ex.cancelReason || null
   };
   if (d.type === "travel" || !d.returnTime) return [go];
   return [go, {
@@ -102,7 +108,9 @@ export function legsOf(occ) {
     to: d.returnPlace || d.pickup,
     status: ex.returnStatus || "scheduled",
     declineReason: ex.returnDeclineReason || null,
-    driverId: ex.returnDriverId || null
+    driverId: ex.returnDriverId || null,
+    cancelled: occ.cancelled || Boolean(ex.returnCancelled),
+    cancelReason: ex.returnCancelReason || null
   }];
 }
 

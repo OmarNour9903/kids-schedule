@@ -2,7 +2,7 @@
 import { db, collection, onSnapshot, getDocs } from "./firebase.js";
 import { exceptionId } from "./schedule.js";
 import { isPendingDoc } from "./offline.js";
-import { statusText } from "./strings.js";
+import { statusText, TRIP_STATUS } from "./strings.js";
 
 const ref = (familyId, name) => collection(db, "families", familyId, name);
 const toList = (snapshot) => snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -85,4 +85,15 @@ export function legStatusLabel(leg, state) {
     by: actorName(leg, leg.status),
     kids: (leg.occ.data.childIds || []).length ? childNames(leg.occ.data.childIds, state.children || []) : ""
   });
+}
+
+// شارة حالة المشوار: الإلغاء قبل أي حالة تانية.
+// المشوار اللي اتلغى لوحده بيبان باسم اللي لغاه ("لغاه أحمد")، وإلغاء ولي الأمر لليوم كله "ملغي"
+export function legBadge(leg, state) {
+  if (leg.cancelled) {
+    const ex = leg.occ.exception || {};
+    const own = leg.leg === "go" ? ex.goCancelled : ex.returnCancelled;
+    return { label: statusText("cancelled", { by: own ? actorName(leg, "cancelled") : "" }), badge: "text-bg-secondary" };
+  }
+  return { label: legStatusLabel(leg, state), badge: TRIP_STATUS[leg.status].badge };
 }
