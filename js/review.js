@@ -214,7 +214,7 @@ function ensureDialog() {
             <label class="form-label fw-semibold" for="qd-notes">ملاحظات <span class="small text-muted">(اختياري)</span></label>
             <textarea class="form-control" id="qd-notes" name="notes" rows="2" maxlength="300"></textarea>
           </div>
-          <p class="small text-muted mb-0">مكان مش محفوظ؟ ضيفه الأول من صفحة الأماكن.</p>
+          <p class="small text-muted mb-0">مكان مش محفوظ؟ ضيفه الأول من صفحة <a href="places.html">الأماكن</a>.</p>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">رجوع</button>
@@ -260,10 +260,13 @@ export function openDayDialog({ title, subtitle, children, places, initial = {},
   dialogEl.querySelector("[data-qd-title]").textContent = title;
   dialogEl.querySelector("[data-qd-subtitle]").textContent = subtitle;
   dialogEl.querySelector("[data-qd-children-field]").classList.toggle("d-none", !chooseChildren);
-  dialogEl.querySelector("[data-qd-children]").innerHTML = children.filter((c) => !c.deleted).map((c) => `
-    <input type="checkbox" class="btn-check" id="qd-child-${c.id}" value="${c.id}" name="qdChildIds"
-      ${(initial.childIds || []).includes(c.id) ? "checked" : ""}>
-    <label class="btn btn-sm btn-outline-primary" for="qd-child-${c.id}">${escapeHtml(c.name)}</label>`).join("");
+  const activeChildren = children.filter((c) => !c.deleted);
+  dialogEl.querySelector("[data-qd-children]").innerHTML = activeChildren.length
+    ? activeChildren.map((c) => `
+      <input type="checkbox" class="btn-check" id="qd-child-${c.id}" value="${c.id}" name="qdChildIds"
+        ${(initial.childIds || []).includes(c.id) ? "checked" : ""}>
+      <label class="btn btn-sm btn-outline-primary" for="qd-child-${c.id}">${escapeHtml(c.name)}</label>`).join("")
+    : '<span class="small text-muted">لسه مفيش أولاد. ضيفهم الأول من صفحة <a href="children.html">الأولاد</a>.</span>';
   childrenError.classList.add("d-none");
   form.classList.remove("was-validated");
 
