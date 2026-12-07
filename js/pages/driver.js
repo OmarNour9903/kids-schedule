@@ -101,7 +101,8 @@ function cardHtml(leg, conflict) {
   const d = occ.data;
   const travel = d.type === "travel";
   const status = legBadge(leg, data);
-  const legBadge = travel
+  // شارة نوع المشوار (ذهاب / عودة / سفر). اسمها legTag عشان ماتلخبطش مع legBadge (حالة المشوار)
+  const legTag = travel
     ? `<span class="badge text-bg-dark">${APPOINTMENT_TYPES.travel}</span>`
     : `<span class="badge ${leg.leg === "go" ? "text-bg-primary" : "text-bg-secondary"}">${LEG_LABELS[leg.leg]}</span>`;
   const travelLine = occ.travel
@@ -119,7 +120,7 @@ function cardHtml(leg, conflict) {
         <div class="d-flex justify-content-between align-items-center gap-2">
           <span class="d-flex align-items-center gap-2">
             <span class="leg-time fs-5"><bdi>${formatTime(leg.time)}</bdi></span>
-            ${legBadge}
+            ${legTag}
           </span>
           <span class="d-flex flex-wrap justify-content-end gap-1">
             ${isLegPending(leg, data) ? pendingBadge() : ""}

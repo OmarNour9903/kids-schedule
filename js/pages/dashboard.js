@@ -84,7 +84,8 @@ function renderCalendar() {
 function legItem(leg) {
   const { occ } = leg;
   const d = occ.data;
-  const legBadge = d.type === "travel"
+  // شارة نوع المشوار (ذهاب / عودة / سفر). اسمها legTag عشان ماتلخبطش مع legBadge (حالة المشوار)
+  const legTag = d.type === "travel"
     ? `<span class="badge text-bg-dark">${APPOINTMENT_TYPES.travel}${occ.travel ? ` ${occ.travel.day}/${occ.travel.total}` : ""}</span>`
     : `<span class="badge ${leg.leg === "go" ? "text-bg-primary" : "text-bg-secondary"}">${LEG_LABELS[leg.leg]}</span>`;
   const typeBadge = d.type === "extra" ? `<span class="badge text-bg-warning">${APPOINTMENT_TYPES.extra}</span>` : "";
@@ -103,7 +104,7 @@ function legItem(leg) {
     <li class="list-group-item p-0">
       <a class="appointment-item ${stripe}${leg.cancelled ? " cancelled" : ""}" href="appointment.html?id=${encodeURIComponent(occ.appointment.id)}&date=${occ.date}">
         <div class="d-flex justify-content-between align-items-center gap-2">
-          <span class="d-flex align-items-center gap-2"><bdi class="leg-time">${formatTime(leg.time)}</bdi>${legBadge}</span>
+          <span class="d-flex align-items-center gap-2"><bdi class="leg-time">${formatTime(leg.time)}</bdi>${legTag}</span>
           <span class="d-flex flex-wrap justify-content-end gap-1 align-items-center">${repeatIcon}${typeBadge}${statusBadge}${editedBadge}${pending}</span>
         </div>
         <div class="leg-kids">${escapeHtml(childNames(d.childIds, data.children))}</div>
